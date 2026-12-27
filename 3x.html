@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evidence of my littlest pet shop collection</title>
+<style>
+  #cislo::placeholder { color: #f8606c; }
+  :root { color-scheme: dark; --pozadi:#000000; --hrany:#d0b3ab; --nadpis:#f8606c; --text:#d0b3ab; }
+  body { margin:0; padding:20px; background:var(--pozadi); color:var(--text); font-family:"big caslon", Verdana, sans-serif; }
+  main { max-width:900px; margin:auto; }
+  h1 { color:var(--nadpis); text-align:center; font-family:"arial black"}
+  input, button { font:inherit; padding:8px; border:2px solid var(--hrany); border-radius:4px; background:var(--pozadi); color:var(--text); }
+  button { cursor:pointer; }
+  form { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:20px; }
+  #seznam { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px,1fr)); gap:12px; margin-top:12px; }
+  .karta { border:2px solid var(--hrany); border-radius:4px; padding:12px; overflow-wrap:anywhere; }
+  .karta img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:4px; }
+  .karta h2 { color:var(--nadpis); font-size:20px; margin:8px 0; }  /* číslo figurky */
+</style>
+</head>
+<body>
+<main>
+  <h1>Evidence of my Littlest Pet Shop collection</h1>
+
+  <form id="formular">
+    <input id="cislo" placeholder="Číslo figurky">
+    <input id="jmeno" placeholder="Popis" required>
+    <label>Fotka <input id="fotka" type="file" accept="image/*"></label>
+    <button>Přidat figurku</button>
+  </form>
+
+  <input id="hledat" placeholder="Hledat ve sbírce">
+  <button id="zalohovat">Stáhnout zálohu</button>
+  <label>Nahrát zálohu <input id="nahrat" type="file" accept=".json"></label>
+  <p id="pocet"></p>
+  <div id="seznam"></div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let sbirka = [];
+let db;
+
+// Úložiště v prohlížeči (IndexedDB), vejdou se do něj i fotky
+const otevrit = indexedDB.open('sbirka-lps', 1);
+otevrit.onupgradeneeded = () => otevrit.result.createObjectStore('data');
+otevrit.onsuccess = () => {
+  db = otevrit.result;
+  const cteni = db.transaction('data').objectStore('data').get('figurky');
+  cteni.onsuccess = () => { sbirka = cteni.result || []; vykresli(); };
+};
+otevrit.onerror = () => alert('Prohlížeč nedovolil ukládání.');
+
+function uloz() {
+  const t = db.transaction('data', 'readwrite');
+  t.objectStore('data').put(sbirka, 'figurky');
+  t.onabort = () => alert('Uložení se nepovedlo.');
+  vykresli();
+}
+
+// Zmenší fotku, aby nezabírala moc místa
+async function zmensi(soubor) {
+  const obr = await createImageBitmap(soubor);
+  const pomer = Math.min(1, 500 / Math.max(obr.width, obr.height));
+  const platno = document.createElement('canvas');
+  platno.width = obr.width * pomer;
+  platno.height = obr.height * pomer;
+  platno.getContext('2d').drawImage(obr, 0, 0, platno.width, platno.height);
+  return platno.toDataURL('image/jpeg', 0.8);
+}
+
+function vykresli() {
+  const hledane = $('hledat').value.toLowerCase();
+  $('seznam').textContent = '';
+  sbirka
+    .filter(f => (f.cislo + ' ' + f.jmeno).toLowerCase().includes(hledane))
+    .forEach(f => {
+      const karta = document.createElement('div');
+      karta.className = 'karta';
+      if (f.fotka) {
+        const img = document.createElement('img');
+        img.src = f.fotka;
+        img.alt = f.jmeno;
+        karta.append(img);
+      }
+      const popis = document.createElement('p');
+      popis.textContent = f.jmeno;
+      const cislo = document.createElement('h2');
+      cislo.textContent = f.cislo ? '#' + f.cislo : 'Bez čísla';
+      const smazat = document.createElement('button');
+      smazat.textContent = 'Smazat';
+      smazat.onclick = () => {
+        if (confirm('Opravdu smazat ' + f.jmeno + '?')) {
+          sbirka.splice(sbirka.indexOf(f), 1);
+          uloz();
+        }
+      };
+      karta.append(cislo, popis, smazat);
+      $('seznam').append(karta);
+    });
+  $('pocet').textContent = 'Figurek ve sbírce: ' + sbirka.length;
+}
+
+$('formular').onsubmit = async udalost => {
+  udalost.preventDefault();
+  if (!db) return;
+  const soubor = $('fotka').files[0];
+  let fotka = '';
+  try { if (soubor) fotka = await zmensi(soubor); }
+  catch { alert('Tuhle fotku nejde otevřít, zkuste JPG nebo PNG.'); return; }
+  sbirka.push({ cislo: $('cislo').value, jmeno: $('jmeno').value, fotka });
+  uloz();
+  $('formular').reset();
+};
+
+$('hledat').oninput = vykresli;
+
+$('zalohovat').onclick = () => {
+  const odkaz = document.createElement('a');
+  odkaz.href = URL.createObjectURL(new Blob([JSON.stringify(sbirka)], { type: 'application/json' }));
+  odkaz.download = 'zaloha-sbirky.json';
+  odkaz.click();
+};
+
+$('nahrat').onchange = async () => {
+  try {
+    const data = JSON.parse(await $('nahrat').files[0].text());
+    if (!Array.isArray(data)) throw new Error();
+    if (db && confirm('Nahradit současnou sbírku zálohou?')) { sbirka = data; uloz(); }
+  } catch { alert('Tohle není soubor se zálohou.'); }
+  $('nahrat').value = '';
+};
+</script>
+</body>
+</html>
